@@ -78,15 +78,15 @@ class App:
         mid = ttk.Frame(self.root)
         mid.pack(fill="both", expand=True, padx=8, pady=4)
 
-        gf = ttk.LabelFrame(mid, text="График ЭМГ")
+        gf = ttk.LabelFrame(mid, text="График ЭМГ (выпрямленный сигнал и огибающая)")
         gf.pack(side="left", fill="both", expand=True)
         self.fig = Figure(figsize=(6, 3.2), dpi=100)
         self.ax = self.fig.add_subplot(111)
-        self.ax.set_ylim(0, 1023)
+        self.ax.set_ylim(0, 300)
         self.ax.set_xlim(0, HISTORY)
         self.ax.grid(True, alpha=0.3)
-        self.l_raw, = self.ax.plot([], [], color="#aaaaaa", lw=0.8, label="Raw")
-        self.l_filt, = self.ax.plot([], [], color="#d62728", lw=1.6, label="Filtered")
+        self.l_raw, = self.ax.plot([], [], color="#aaaaaa", lw=0.8, label="Выпрямленный")
+        self.l_filt, = self.ax.plot([], [], color="#d62728", lw=1.6, label="Огибающая")
         self.l_rest = self.ax.axhline(0, color="green", ls="--", lw=1, visible=False, label="Покой")
         self.l_max = self.ax.axhline(0, color="blue", ls="--", lw=1, visible=False, label="Максимум")
         self.ax.legend(loc="upper left", fontsize=8)
@@ -134,8 +134,10 @@ class App:
         self.running = False
         time.sleep(0.15)
         if self.ser:
-            try: self.ser.close()
-            except Exception: pass
+            try:
+                self.ser.close()
+            except Exception:
+                pass
         self.ser = None
         self.conn_btn.config(text="Подключить")
         self.conn_lbl.config(text="Не подключено", foreground="gray")
@@ -143,8 +145,10 @@ class App:
 
     def send(self, text):
         if self.ser:
-            try: self.ser.write((text + "\n").encode())
-            except Exception as e: self.conn_lbl.config(text=f"Ошибка: {e}", foreground="red")
+            try:
+                self.ser.write((text + "\n").encode())
+            except Exception as e:
+                self.conn_lbl.config(text=f"Ошибка: {e}", foreground="red")
 
     def reader(self):
         while self.running and self.ser:
@@ -156,7 +160,9 @@ class App:
                 self.q.put(line)
 
     def start_cal(self):
-        for l in self.step_lbls: l.config(fg="gray", font=("Arial", 9))
+        for l in self.step_lbls:
+            l.config(fg="gray", font=("Arial", 9))
+        self.count_lbl.config(text="")
         self.instr.config(text="Отправка команды…")
         self.send("CAL")
 
@@ -168,18 +174,23 @@ class App:
                 p = line.split(",")
                 if p[0] == "D" and len(p) >= 6:
                     try:
-                        self.raw.append(int(p[2])); self.filt.append(int(p[3]))
+                        self.raw.append(int(p[2]) / 10.0)
+                        self.filt.append(int(p[3]) / 10.0)
                         last_d = (float(p[4]), p[5] == "1")
                     except ValueError:
                         pass
                 elif p[0] == "PH" and len(p) >= 3:
                     self.on_phase(p[1], int(p[2]))
                 elif p[0] == "CAL" and len(p) >= 3:
-                    self.rest, self.maxv = int(p[1]), int(p[2])
-                    self.cfg_lbl.config(text=f"Покой: {self.rest}   Максимум: {self.maxv}")
-                    self.l_rest.set_ydata([self.rest] * 2); self.l_rest.set_visible(True)
-                    self.l_max.set_ydata([self.maxv] * 2); self.l_max.set_visible(True)
+                    self.rest, self.maxv = int(p[1]) / 10.0, int(p[2]) / 10.0
+                    self.cfg_lbl.config(text=f"Покой: {self.rest:.1f}   Максимум: {self.maxv:.1f}")
+                    self.l_rest.set_ydata([self.rest] * 2)
+                    self.l_rest.set_visible(True)
+                    self.l_max.set_ydata([self.maxv] * 2)
+                    self.l_max.set_visible(True)
                 elif p[0] == "ERR":
+                    self.current_phase = None
+                    self.count_lbl.config(text="")
                     messagebox.showwarning("Калибровка", ",".join(p[1:]))
         except queue.Empty:
             pass
@@ -195,8 +206,12 @@ class App:
 
     def redraw(self):
         x = range(HISTORY)
-        self.l_raw.set_data(x, list(self.raw))
-        self.l_filt.set_data(x, list(self.filt))
+        raw = list(self.raw)
+        filt = list(self.filt)
+        self.l_raw.set_data(x, raw)
+        self.l_filt.set_data(x, filt)
+        top = max(10.0, max(raw), max(filt), self.maxv or 0) * 1.15
+        self.ax.set_ylim(0, top)
         self.canvas.draw_idle()
 
     def on_phase(self, name, dur_ms):
@@ -205,11 +220,15 @@ class App:
         step, text = PHASE_INFO.get(name, (0, name))
         self.instr.config(text=text)
         for i, l in enumerate(self.step_lbls, 1):
-            if i == step: l.config(fg="black", font=("Arial", 9, "bold"))
-            elif i < step: l.config(fg="green", font=("Arial", 9))
-            else: l.config(fg="gray", font=("Arial", 9))
+            if i == step:
+                l.config(fg="black", font=("Arial", 9, "bold"))
+            elif i < step:
+                l.config(fg="green", font=("Arial", 9))
+            else:
+                l.config(fg="gray", font=("Arial", 9))
         if name == "DONE":
-            for l in self.step_lbls: l.config(fg="green")
+            for l in self.step_lbls:
+                l.config(fg="green")
             self.count_lbl.config(text="✓")
             self.current_phase = None
 
